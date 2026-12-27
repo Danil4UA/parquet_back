@@ -9,6 +9,8 @@ import { customerRendersToday, dailyLimit, ipLimit, ipWindowMs, limitsDisabled, 
 import { startOfTodayInShopTz } from "./time";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** This many failures in a row, with no success in between, means the feature is down. */
+const FAILURE_STREAK = 3;
 
 export { startOfTodayInShopTz, customerRendersToday, dailyLimit };
 
@@ -34,7 +36,7 @@ export const getVisualizerStats = async () => {
   const todayStart = startOfTodayInShopTz(now);
   const config = visualizerConfig();
 
-  const [today, last7d, last30d, allTime, samples, storedCustomerImages, avg, recentFailures, lastDone, lastHour, topIpsToday] = await Promise.all([
+  const [today, last7d, last30d, allTime, samples, storedCustomerImages, avg, recentFailures, lastDone, lastHour, topIpsToday, latestAttempts] = await Promise.all([
     bucket(todayStart),
     bucket(new Date(now.getTime() - 7 * DAY_MS)),
     bucket(new Date(now.getTime() - 30 * DAY_MS)),
@@ -46,6 +48,7 @@ export const getVisualizerStats = async () => {
     RoomVisualization.findOne({ status: "done" }).sort({ createdAt: -1 }).select("createdAt").lean(),
     bucket(new Date(now.getTime() - 60 * 60 * 1000)),
     topIps(todayStart),
+    RoomVisualization.find({ status: { $in: ["done", "failed"] } }).sort({ createdAt: -1 }).limit(FAILURE_STREAK).select("status error errorKind").lean(),
   ]);
 
   const todayUsed = today.done + today.failed;
@@ -56,10 +59,18 @@ export const getVisualizerStats = async () => {
   const warnings: string[] = [];
   if (limitsDisabled()) warnings.push("All generation limits are OFF (VISUALIZER_SKIP_LIMITS=true). Fine for development, dangerous in production.");
   if (!process.env.OPENAI_API_KEY) warnings.push("OPENAI_API_KEY is not set — every generation will fail.");
+  if (config.retiredModel) warnings.push(`OPENAI_IMAGE_MODEL is set to "${config.retiredModel}", which OpenAI has retired. "${config.model}" is used instead — update the env variable.`);
+  // Traffic is low, so "N failures in the last hour" alone misses an outage: also look at the latest attempts.
+  // Photos the shopper got wrong (unreadable, rejected by the safety filter) do not count.
+  const down = latestAttempts.length === FAILURE_STREAK && latestAttempts.every((r) => r.status === "failed" && r.errorKind !== "rejected" && r.errorKind !== "image");
+  if (down) {
+    const since = lastDone?.createdAt ? `since ${lastDone.createdAt.toISOString().slice(0, 10)}` : "ever";
+    warnings.push(`The visualizer is not working: the last ${FAILURE_STREAK} generations all failed and none has succeeded ${since}. Latest error: ${String(latestAttempts[0].error || "unknown").slice(0, 200)}`);
+  }
   if (!priceForModel(config.model)) warnings.push(`No price known for model "${config.model}" — cost estimates will be empty.`);
   if (todayUsed >= dailyLimit()) warnings.push(`Daily limit reached (${todayUsed}/${dailyLimit()}). Shoppers see "try again tomorrow" until midnight.`);
   else if (todayUsed >= dailyLimit() * 0.8) warnings.push(`Daily limit almost reached (${todayUsed}/${dailyLimit()}).`);
-  if (lastHour.failed >= 3 && lastHour.failed >= lastHour.done) warnings.push(`${lastHour.failed} failed generation(s) in the last hour — check the errors below.`);
+  if (!down && lastHour.failed >= 3 && lastHour.failed >= lastHour.done) warnings.push(`${lastHour.failed} failed generation(s) in the last hour — check the errors below.`);
   const heaviest = topIpsToday[0];
   if (heaviest && heaviest.count >= 10 && heaviest.count >= todayUsed * 0.3) {
     warnings.push(`One IP (${heaviest._id}) made ${heaviest.count} of today's ${todayUsed} generations — possible abuse. Per-IP limit is ${ipLimit()} per ${ipWindowMs() / 3600000}h.`);

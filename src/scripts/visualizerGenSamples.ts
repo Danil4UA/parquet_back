@@ -9,6 +9,7 @@ dotenv.config({ override: true });
 import mongoose from "mongoose";
 import connectDB from "../config/db";
 import { createSampleRoom } from "../services/visualizer";
+import { resolveImageModel } from "../services/visualizer/providers/openaiProvider";
 
 const ROOMS = [
   "Photo of an empty modern living room in an Israeli apartment, taken with a phone from standing height, daylight from a large window, white walls, old plain grey ceramic tile floor clearly visible, a sofa against the wall, no people, no text.",
@@ -20,7 +21,7 @@ const generate = async (prompt: string): Promise<Buffer> => {
   const res = await fetch("https://api.openai.com/v1/images/generations", {
     method: "POST",
     headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-1", prompt, size: "1536x1024", quality: "medium", output_format: "jpeg" }),
+    body: JSON.stringify({ model: resolveImageModel().model, prompt, size: "1536x1024", quality: "medium", output_format: "jpeg" }),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`OpenAI ${res.status}: ${text.slice(0, 300)}`);

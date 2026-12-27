@@ -6,6 +6,7 @@ import s3Client from "../../config/s3";
 import Product, { IProductSchema } from "../../model/Product";
 import RoomVisualization, { IRoomVisualization, RenderErrorKind } from "../../model/RoomVisualization";
 import { buildPrompt, visualizerSurface } from "./prompt";
+import { alertRenderFailure, clearRenderAlerts } from "./alerts";
 import { renderWithOpenAI, RenderOutput, openAIConfig, ProviderCanvas } from "./providers/openaiProvider";
 import { estimateCostUsd } from "./pricing";
 
@@ -140,8 +141,8 @@ export const providerName = () => process.env.VISUALIZER_PROVIDER || "openai";
 
 /** Public description of the current generation setup (shown in the admin dashboard). */
 export const visualizerConfig = () => {
-  const { model, quality, inputFidelity } = openAIConfig();
-  return { provider: providerName(), model, quality, inputFidelity, referenceImages: REFERENCE_IMAGES, roomMaxSide: ROOM_MAX_SIDE };
+  const { model, retiredModel, quality, inputFidelity } = openAIConfig();
+  return { provider: providerName(), model, retiredModel, quality, inputFidelity, referenceImages: REFERENCE_IMAGES, roomMaxSide: ROOM_MAX_SIDE };
 };
 
 export const classifyError = (err: unknown): RenderErrorKind => {
@@ -247,6 +248,7 @@ const runRender = async (roomImage: Buffer, product: IProductSchema): Promise<Re
 
 /** Fills a render record from the provider output. */
 const applyOutput = (record: IRoomVisualization, out: RenderOutput, started: number) => {
+  clearRenderAlerts();
   record.set({
     status: "done",
     aiModel: out.model,
@@ -258,12 +260,10 @@ const applyOutput = (record: IRoomVisualization, out: RenderOutput, started: num
 };
 
 const applyFailure = (record: IRoomVisualization, err: unknown, started: number) => {
-  record.set({
-    status: "failed",
-    error: String((err as Error)?.message || err).slice(0, 1000),
-    errorKind: classifyError(err),
-    durationMs: Date.now() - started,
-  });
+  const error = String((err as Error)?.message || err).slice(0, 1000);
+  const errorKind = classifyError(err);
+  record.set({ status: "failed", error, errorKind, durationMs: Date.now() - started });
+  alertRenderFailure(error, errorKind);
 };
 
 /* ------------------------------ customer photos ------------------------------ */

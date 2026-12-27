@@ -4,7 +4,9 @@
  * asks the model to swap the floor. Uses Node's built-in fetch/FormData (Node 18+).
  *
  * Tuning (env):
- *   OPENAI_IMAGE_MODEL            gpt-image-1 (default) | gpt-image-1-mini (≈5x cheaper, lower quality)
+ *   OPENAI_IMAGE_MODEL            gpt-image-2.6-flare (default, fast) | gpt-image-2.6-sunburst (slower, more detailed).
+ *                                 Both cost the same per token. Ids OpenAI has shut down are swapped for their
+ *                                 replacement (see RETIRED_MODELS) so a stale env value does not take the feature down.
  *   OPENAI_IMAGE_QUALITY          low | medium (default) | high
  *   OPENAI_IMAGE_INPUT_FIDELITY   high (default) | low — "high" keeps the room intact but costs more input tokens;
  *                                 only sent for models that support it.
@@ -40,14 +42,34 @@ export class ProviderRejectedError extends Error {
 
 const API_URL = "https://api.openai.com/v1/images/edits";
 
+export const DEFAULT_IMAGE_MODEL = "gpt-image-2.6-flare";
+
+/**
+ * Models OpenAI has shut down (or scheduled to), mapped to the replacement we use instead.
+ * https://developers.openai.com/api/docs/deprecations
+ */
+const RETIRED_MODELS: Record<string, string> = {
+  "gpt-image-1": DEFAULT_IMAGE_MODEL, // shut down 2026-10-23
+  "gpt-image-1-mini": DEFAULT_IMAGE_MODEL, // shut down 2026-12-01
+  "gpt-image-1.5": DEFAULT_IMAGE_MODEL,
+  "gpt-image-2": DEFAULT_IMAGE_MODEL, // shuts down 2027-02-10
+};
+
+/** The model named in the env and the one actually used; they differ when the env names a retired model. */
+export const resolveImageModel = () => {
+  const configured = (process.env.OPENAI_IMAGE_MODEL || "").trim() || DEFAULT_IMAGE_MODEL;
+  const replacement = RETIRED_MODELS[configured];
+  return { model: replacement || configured, retiredModel: replacement ? configured : undefined };
+};
+
 export const openAIConfig = () => ({
-  model: process.env.OPENAI_IMAGE_MODEL || "gpt-image-1",
+  ...resolveImageModel(),
   quality: process.env.OPENAI_IMAGE_QUALITY || "medium",
   inputFidelity: process.env.OPENAI_IMAGE_INPUT_FIDELITY || "high",
   timeoutMs: Number(process.env.VISUALIZER_TIMEOUT_MS || 120000),
 });
 
-// input_fidelity is only accepted by the full gpt-image-1 family, not the mini model.
+// input_fidelity was a gpt-image-1 parameter; the gpt-image-2.x models reject it with a 400.
 const supportsInputFidelity = (model: string) => /^gpt-image-1(?!-mini)/.test(model);
 
 const parseUsage = (usage: any): IRenderUsage | undefined => {

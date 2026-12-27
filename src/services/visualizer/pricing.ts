@@ -4,7 +4,7 @@
  * Prices are USD per 1M tokens. They are a snapshot of OpenAI's public price list
  * and should be checked against https://openai.com/api/pricing/ from time to time.
  * Override with VISUALIZER_PRICES_JSON, e.g.
- *   {"gpt-image-1":{"textIn":5,"imageIn":10,"imageOut":40}}
+ *   {"gpt-image-2.6-flare":{"textIn":5,"imageIn":8,"imageOut":30}}
  */
 import { IRenderUsage } from "../../model/RoomVisualization";
 
@@ -17,6 +17,9 @@ interface ModelPrice {
 const DEFAULT_PRICES: Record<string, ModelPrice> = {
   "gpt-image-1": { textIn: 5, imageIn: 10, imageOut: 40 },
   "gpt-image-1-mini": { textIn: 2, imageIn: 2.5, imageOut: 8 },
+  // Flare and Sunburst share one price (checked 2026-12-27).
+  "gpt-image-2.6-flare": { textIn: 5, imageIn: 8, imageOut: 30 },
+  "gpt-image-2.6-sunburst": { textIn: 5, imageIn: 8, imageOut: 30 },
 };
 
 const loadPrices = (): Record<string, ModelPrice> => {
